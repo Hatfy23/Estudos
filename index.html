@@ -275,8 +275,21 @@
   .wb-toolbar input[type=file]{font-size:13px;}
   .wb-brush-label{font-size:12.5px; color:var(--ink-soft); display:flex; align-items:center; gap:6px;}
   .wb-canvas-wrap{display:flex; flex-direction:column; align-items:center; gap:10px;}
-  .wb-canvas-wrap canvas{touch-action:none; width:100%; max-width:820px; aspect-ratio:1000/600; background:#FFFCF4; border:1px solid var(--rule-strong); border-radius:2px; cursor:crosshair;}
+  .wb-stage{position:relative; width:100%; max-width:820px;}
+  .wb-stage canvas{touch-action:none; width:100%; display:block; aspect-ratio:1000/600; background:#FFFCF4; border:1px solid var(--rule-strong); border-radius:2px; cursor:crosshair;}
   .wb-pager{display:flex; gap:10px; align-items:center;}
+  .wb-stamp{position:absolute; border:2px dashed var(--amber); touch-action:none; z-index:5;}
+  .wb-stamp img{width:100%; height:100%; display:block; object-fit:fill; pointer-events:none;}
+  .wb-stamp-text{width:100%; min-height:1.2em; outline:none; padding:2px; cursor:text; white-space:pre-wrap; word-break:break-word; font-family:'EB Garamond',serif;}
+  .wb-stamp-drag{position:absolute; left:-8px; top:-8px; width:18px; height:18px; background:var(--ink); color:var(--paper-card); border-radius:3px; display:flex; align-items:center; justify-content:center; font-size:11px; cursor:move; z-index:6;}
+  .wb-stamp-handle{position:absolute; right:-7px; bottom:-7px; width:14px; height:14px; background:var(--amber); border:2px solid var(--paper-card); border-radius:50%; cursor:nwse-resize; z-index:6;}
+  .wb-stamp.text-stamp .wb-stamp-handle{right:-7px; top:50%; bottom:auto; transform:translateY(-50%); cursor:ew-resize;}
+  .wb-stamp-toolbar{position:absolute; left:0; top:-38px; display:flex; gap:5px; align-items:center; background:var(--ink); padding:4px 6px; border-radius:3px; white-space:nowrap; z-index:6;}
+  .wb-stamp-toolbar button{font-family:'EB Garamond',serif; font-weight:700; font-size:11.5px; padding:4px 8px; border:none; border-radius:2px; cursor:pointer;}
+  .wb-stamp-toolbar button.commit{background:var(--amber); color:#FBF6E8;}
+  .wb-stamp-toolbar button.cancel{background:transparent; color:var(--paper-card); border:1px solid var(--paper-card);}
+  .wb-stamp-toolbar .wb-stamp-swatch{width:16px; height:16px; border-radius:50%; display:inline-block; cursor:pointer; border:2px solid rgba(255,255,255,0.45);}
+  .wb-stamp-toolbar input[type=range]{width:60px;}
   .resumo-file-note{font-size:12px; color:var(--ink-soft); font-style:italic;}
 
   /* ---- Sessões de estudo ---- */
@@ -648,10 +661,15 @@
           <label class="wb-brush-label">Espessura <input type="range" min="1" max="20" value="3" oninput="wbSetBrush(this.value)"></label>
           <button class="btn secondary sm" id="wbEraserBtn" onclick="wbToggleEraser()">Borracha</button>
           <button class="btn secondary sm" onclick="wbClearPage()">Limpar página</button>
+          <button class="btn secondary sm" onclick="wbInsertImageClick()">🖼 Inserir imagem</button>
+          <input type="file" id="wbImageInput" accept="image/*" style="display:none;" onchange="wbInsertImageFile(event)">
+          <button class="btn secondary sm" onclick="wbInsertText()">✏️ Inserir texto</button>
         </div>
         <div class="wb-canvas-wrap">
-          <canvas id="resumoCanvas" width="1000" height="600"
-            onpointerdown="wbStart(event)" onpointermove="wbMove(event)" onpointerup="wbEnd(event)" onpointerleave="wbEnd(event)"></canvas>
+          <div class="wb-stage" id="wbStage">
+            <canvas id="resumoCanvas" width="1000" height="600"
+              onpointerdown="wbStart(event)" onpointermove="wbMove(event)" onpointerup="wbEnd(event)" onpointerleave="wbEnd(event)"></canvas>
+          </div>
           <div class="wb-pager">
             <button class="btn icon sm secondary" onclick="wbPrevPage()">←</button>
             <span id="wbPageLabel" style="font-size:12.5px; color:var(--ink-soft);"></span>
@@ -1514,6 +1532,8 @@ const WB_COLORS = ['#3B2A18','#9C4A3E','#44592E','#1F4E79','#000000'];
 let resumoDraft = null;
 let wbDrawing = false;
 let wbLast = null;
+let wbStamp = null;        // elemento (imagem ou texto) ainda não fixado no quadro
+let wbInteraction = null;  // estado de arraste/redimensionamento do elemento
 
 function openResumoGerador(materiaId){
   const m = getMateria(materiaId);
@@ -1530,6 +1550,7 @@ function openResumoGerador(materiaId){
     eraser: false
   };
   m.aulas.forEach(a => resumoDraft.aulaIncludes[a.id] = true);
+  wbStampCancel();
 
   document.getElementById('resumoTitulo').value = m.nome;
   document.getElementById('resumoSubtitulo').value =
@@ -1662,6 +1683,7 @@ function loadWhiteboardPage(){
   document.getElementById('wbPageLabel').textContent = `Página ${resumoDraft.currentPageIdx+1} / ${resumoDraft.whiteboardPages.length}`;
 }
 function wbAddPage(){
+  wbStampCancel();
   flushCurrentWhiteboardPage();
   resumoDraft.whiteboardPages.push('');
   resumoDraft.currentPageIdx = resumoDraft.whiteboardPages.length - 1;
@@ -1669,15 +1691,191 @@ function wbAddPage(){
 }
 function wbPrevPage(){
   if(resumoDraft.currentPageIdx <= 0) return;
+  wbStampCancel();
   flushCurrentWhiteboardPage();
   resumoDraft.currentPageIdx--;
   loadWhiteboardPage();
 }
 function wbNextPage(){
   if(resumoDraft.currentPageIdx >= resumoDraft.whiteboardPages.length-1) return;
+  wbStampCancel();
   flushCurrentWhiteboardPage();
   resumoDraft.currentPageIdx++;
   loadWhiteboardPage();
+}
+
+/* ---- inserir imagem/texto "carimbável" no quadro ---- */
+function wbInsertImageClick(){
+  if(wbStamp){ alert('Finalize (Fixar) ou cancele o elemento atual antes de inserir outro.'); return; }
+  document.getElementById('wbImageInput').click();
+}
+function wbInsertImageFile(e){
+  const file = e.target.files[0];
+  e.target.value = '';
+  if(!file) return;
+  const reader = new FileReader();
+  reader.onload = ev => {
+    const img = new Image();
+    img.onload = () => {
+      const rect = document.getElementById('wbStage').getBoundingClientRect();
+      const aspect = img.width / img.height;
+      const w = Math.min(rect.width*0.5, 260);
+      const h = w / aspect;
+      wbStamp = { type:'image', x:(rect.width-w)/2, y:(rect.height-h)/2, w, h, dataUrl: ev.target.result, aspectRatio: aspect };
+      renderWbStamp();
+    };
+    img.src = ev.target.result;
+  };
+  reader.readAsDataURL(file);
+}
+function wbInsertText(){
+  if(wbStamp){ alert('Finalize (Fixar) ou cancele o elemento atual antes de inserir outro.'); return; }
+  const rect = document.getElementById('wbStage').getBoundingClientRect();
+  const w = Math.min(rect.width*0.6, 300);
+  wbStamp = { type:'text', x:(rect.width-w)/2, y:rect.height/2 - 20, w, text:'', color: WB_COLORS[0], fontSize:28 };
+  renderWbStamp();
+}
+function renderWbStamp(){
+  const stage = document.getElementById('wbStage');
+  const old = document.getElementById('wbStampBox');
+  if(old) old.remove();
+  if(!wbStamp) return;
+
+  const box = document.createElement('div');
+  box.id = 'wbStampBox';
+  box.className = 'wb-stamp' + (wbStamp.type==='text' ? ' text-stamp' : '');
+  box.style.left = wbStamp.x + 'px';
+  box.style.top = wbStamp.y + 'px';
+  box.style.width = wbStamp.w + 'px';
+  if(wbStamp.type==='image') box.style.height = wbStamp.h + 'px';
+
+  const content = wbStamp.type==='image'
+    ? `<img src="${wbStamp.dataUrl}" alt="" draggable="false">`
+    : `<div class="wb-stamp-text" id="wbStampTextEl" contenteditable="true"
+         style="font-size:${wbStamp.fontSize}px; color:${wbStamp.color};"
+         oninput="wbStamp.text=this.innerText"></div>`;
+
+  const toolbarExtras = wbStamp.type==='text'
+    ? WB_COLORS.map(c => `<span class="wb-stamp-swatch" style="background:${c}" onmousedown="event.preventDefault()" onclick="wbStampSetColor('${c}')"></span>`).join('')
+      + `<input type="range" min="12" max="72" value="${wbStamp.fontSize}" oninput="wbStampSetSize(this.value)">`
+    : '';
+
+  box.innerHTML = `
+    <div class="wb-stamp-drag" onpointerdown="wbStampDragStart(event)">⠿</div>
+    ${content}
+    <div class="wb-stamp-toolbar">
+      ${toolbarExtras}
+      <button class="commit" onclick="wbStampCommit()">Fixar</button>
+      <button class="cancel" onclick="wbStampCancel()">Cancelar</button>
+    </div>
+    <div class="wb-stamp-handle" onpointerdown="wbStampResizeStart(event)"></div>`;
+
+  stage.appendChild(box);
+  if(wbStamp.type==='text') document.getElementById('wbStampTextEl').focus();
+}
+function wbStampDragStart(e){
+  e.preventDefault(); e.stopPropagation();
+  wbInteraction = { type:'drag', startX:e.clientX, startY:e.clientY, origX:wbStamp.x, origY:wbStamp.y };
+  window.addEventListener('pointermove', wbStampPointerMove);
+  window.addEventListener('pointerup', wbStampPointerUp);
+}
+function wbStampResizeStart(e){
+  e.preventDefault(); e.stopPropagation();
+  wbInteraction = { type:'resize', startX:e.clientX, startY:e.clientY, origW:wbStamp.w, origH:wbStamp.h||0 };
+  window.addEventListener('pointermove', wbStampPointerMove);
+  window.addEventListener('pointerup', wbStampPointerUp);
+}
+function wbStampPointerMove(e){
+  if(!wbInteraction || !wbStamp) return;
+  e.preventDefault();
+  const rect = document.getElementById('wbStage').getBoundingClientRect();
+  const box = document.getElementById('wbStampBox');
+  const dx = e.clientX - wbInteraction.startX, dy = e.clientY - wbInteraction.startY;
+  if(wbInteraction.type==='drag'){
+    wbStamp.x = Math.min(Math.max(wbInteraction.origX+dx, -wbStamp.w*0.6), rect.width - wbStamp.w*0.4);
+    wbStamp.y = Math.min(Math.max(wbInteraction.origY+dy, -16), rect.height - 16);
+    box.style.left = wbStamp.x + 'px';
+    box.style.top = wbStamp.y + 'px';
+  }else{
+    const newW = Math.min(Math.max(40, wbInteraction.origW + dx), rect.width);
+    wbStamp.w = newW;
+    box.style.width = newW + 'px';
+    if(wbStamp.type==='image'){
+      wbStamp.h = newW / wbStamp.aspectRatio;
+      box.style.height = wbStamp.h + 'px';
+    }
+  }
+}
+function wbStampPointerUp(){
+  wbInteraction = null;
+  window.removeEventListener('pointermove', wbStampPointerMove);
+  window.removeEventListener('pointerup', wbStampPointerUp);
+}
+function wbStampSetColor(c){
+  wbStamp.color = c;
+  const el = document.getElementById('wbStampTextEl');
+  if(el) el.style.color = c;
+}
+function wbStampSetSize(v){
+  wbStamp.fontSize = parseInt(v,10) || 28;
+  const el = document.getElementById('wbStampTextEl');
+  if(el) el.style.fontSize = wbStamp.fontSize + 'px';
+}
+function wbStampCommit(){
+  return new Promise(resolve => {
+  if(!wbStamp){ resolve(); return; }
+  const canvas = wbCanvas();
+  const rect = document.getElementById('wbStage').getBoundingClientRect();
+  const scale = canvas.width / rect.width;
+  const ctx = wbCtx();
+
+  if(wbStamp.type==='image'){
+    const img = new Image();
+    img.onload = () => {
+      ctx.drawImage(img, wbStamp.x*scale, wbStamp.y*scale, wbStamp.w*scale, wbStamp.h*scale);
+      wbStampCancel();
+      resolve();
+    };
+    img.src = wbStamp.dataUrl;
+  }else{
+    const el = document.getElementById('wbStampTextEl');
+    const text = (el ? el.innerText : wbStamp.text || '').trim();
+    if(text){
+      const fontPx = wbStamp.fontSize * scale;
+      ctx.fillStyle = wbStamp.color;
+      ctx.textBaseline = 'top';
+      ctx.font = `${fontPx}px 'EB Garamond', serif`;
+      const maxWidth = wbStamp.w * scale;
+      let cursorY = wbStamp.y * scale;
+      text.split('\n').forEach(paragraph => {
+        const words = paragraph.split(' ');
+        let line = '';
+        words.forEach(word => {
+          const test = line ? line+' '+word : word;
+          if(line && ctx.measureText(test).width > maxWidth){
+            ctx.fillText(line, wbStamp.x*scale, cursorY);
+            cursorY += fontPx*1.25;
+            line = word;
+          }else{
+            line = test;
+          }
+        });
+        ctx.fillText(line, wbStamp.x*scale, cursorY);
+        cursorY += fontPx*1.25;
+      });
+    }
+    wbStampCancel();
+    resolve();
+  }
+  });
+}
+function wbStampCancel(){
+  wbStamp = null;
+  wbInteraction = null;
+  window.removeEventListener('pointermove', wbStampPointerMove);
+  window.removeEventListener('pointerup', wbStampPointerUp);
+  const box = document.getElementById('wbStampBox');
+  if(box) box.remove();
 }
 
 /* ---- exportação para PDF ---- */
@@ -1694,6 +1892,7 @@ function getImageDims(dataUrl){
 }
 async function gerarResumoPDF(){
   if(!window.jspdf){ alert('A biblioteca de PDF não carregou — verifique sua conexão e tente de novo.'); return; }
+  await wbStampCommit(); // fixa automaticamente imagem/texto ainda soltos no quadro, se houver
   flushCurrentWhiteboardPage();
 
   const titulo = document.getElementById('resumoTitulo').value.trim() || 'Resumo';
