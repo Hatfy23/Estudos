@@ -4,6 +4,12 @@
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
 <title>Registro de Estudos</title>
+<meta name="theme-color" content="#3B2A18">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="apple-mobile-web-app-title" content="Estudos">
+<link rel="apple-touch-icon" id="appleTouchIcon" href="">
+<link rel="icon" id="faviconLink" sizes="32x32" href="">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link href="https://fonts.googleapis.com/css2?family=Cinzel:wght@500;600;700&family=EB+Garamond:ital,wght@0,400;0,500;0,600;0,700;1,400;1,500&display=swap" rel="stylesheet">
 <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
@@ -47,6 +53,15 @@
     z-index:0;
   }
   .app{position:relative; z-index:1; max-width:1320px; margin:0 auto; padding:28px 24px 80px;}
+
+  .install-banner{background:var(--amber); color:#FBF6E8; font-family:'EB Garamond',serif; font-size:13.5px;
+    padding:9px 14px; border-radius:var(--radius); margin-bottom:16px; display:none; align-items:center;
+    justify-content:space-between; gap:10px; box-shadow:var(--shadow);}
+  .install-banner b{font-weight:700;}
+  .install-banner .ib-actions{display:flex; gap:8px; align-items:center; flex:none;}
+  .install-banner button.ib-install{font-family:'EB Garamond',serif; font-weight:700; font-size:12.5px; padding:6px 12px;
+    border:1.5px solid #FBF6E8; background:transparent; color:#FBF6E8; border-radius:2px; cursor:pointer;}
+  .install-banner button.ib-close{border:none; background:none; color:#FBF6E8; font-size:16px; padding:2px 6px; cursor:pointer; line-height:1;}
 
   header.top{
     display:flex; align-items:flex-end; justify-content:space-between;
@@ -416,6 +431,8 @@
 <body>
 <div class="app">
 
+  <div class="install-banner" id="installBanner"></div>
+
   <header class="top">
     <div class="brand">
       <div>
@@ -660,6 +677,7 @@
           <div class="row-color" id="wbColorRow"></div>
           <label class="wb-brush-label">Espessura <input type="range" min="1" max="20" value="3" oninput="wbSetBrush(this.value)"></label>
           <button class="btn secondary sm" id="wbEraserBtn" onclick="wbToggleEraser()">Borracha</button>
+          <button class="btn secondary sm" onclick="wbUndo()" title="Ctrl+Z">↶ Desfazer</button>
           <button class="btn secondary sm" onclick="wbClearPage()">Limpar página</button>
           <button class="btn secondary sm" onclick="wbInsertImageClick()">🖼 Inserir imagem</button>
           <input type="file" id="wbImageInput" accept="image/*" style="display:none;" onchange="wbInsertImageFile(event)">
@@ -1534,6 +1552,20 @@ let wbDrawing = false;
 let wbLast = null;
 let wbStamp = null;        // elemento (imagem ou texto) ainda não fixado no quadro
 let wbInteraction = null;  // estado de arraste/redimensionamento do elemento
+let wbUndoStack = [];      // snapshots da página atual do quadro, para Ctrl+Z / botão Desfazer
+function wbPushUndo(){
+  wbUndoStack.push(wbCanvas().toDataURL('image/png'));
+  if(wbUndoStack.length > 25) wbUndoStack.shift();
+}
+function wbUndo(){
+  if(!wbUndoStack.length) return;
+  const prev = wbUndoStack.pop();
+  const canvas = wbCanvas(), ctx = wbCtx();
+  ctx.clearRect(0,0,canvas.width,canvas.height);
+  const img = new Image();
+  img.onload = () => ctx.drawImage(img,0,0,canvas.width,canvas.height);
+  img.src = prev;
+}
 
 function openResumoGerador(materiaId){
   const m = getMateria(materiaId);
@@ -1643,6 +1675,7 @@ function wbPointerPos(e){
 }
 function wbStart(e){
   e.preventDefault();
+  wbPushUndo();
   wbDrawing = true;
   wbLast = wbPointerPos(e);
   try{ wbCanvas().setPointerCapture(e.pointerId); }catch(err){}
@@ -1665,6 +1698,7 @@ function wbMove(e){
 function wbEnd(){ wbDrawing = false; }
 function wbClearPage(){
   if(!confirm('Limpar esta página do quadro?')) return;
+  wbPushUndo();
   const canvas = wbCanvas();
   wbCtx().clearRect(0,0,canvas.width,canvas.height);
 }
@@ -1672,6 +1706,7 @@ function flushCurrentWhiteboardPage(){
   resumoDraft.whiteboardPages[resumoDraft.currentPageIdx] = wbCanvas().toDataURL('image/png');
 }
 function loadWhiteboardPage(){
+  wbUndoStack = [];
   const canvas = wbCanvas(), ctx = wbCtx();
   ctx.clearRect(0,0,canvas.width,canvas.height);
   const dataUrl = resumoDraft.whiteboardPages[resumoDraft.currentPageIdx];
@@ -1832,6 +1867,8 @@ function wbStampCommit(){
   if(wbStamp.type==='image'){
     const img = new Image();
     img.onload = () => {
+      wbPushUndo();
+      ctx.globalCompositeOperation = 'source-over';
       ctx.drawImage(img, wbStamp.x*scale, wbStamp.y*scale, wbStamp.w*scale, wbStamp.h*scale);
       wbStampCancel();
       resolve();
@@ -1841,7 +1878,9 @@ function wbStampCommit(){
     const el = document.getElementById('wbStampTextEl');
     const text = (el ? el.innerText : wbStamp.text || '').trim();
     if(text){
+      wbPushUndo();
       const fontPx = wbStamp.fontSize * scale;
+      ctx.globalCompositeOperation = 'source-over';
       ctx.fillStyle = wbStamp.color;
       ctx.textBaseline = 'top';
       ctx.font = `${fontPx}px 'EB Garamond', serif`;
@@ -1964,6 +2003,15 @@ async function gerarResumoPDF(){
 
   doc.save(`resumo-${slug(titulo)}-${new Date().toISOString().slice(0,10)}.pdf`);
 }
+
+document.addEventListener('keydown', e => {
+  const overlay = document.getElementById('resumoGeradorOverlay');
+  if(!overlay || !overlay.classList.contains('show')) return;
+  if((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'z'){
+    e.preventDefault();
+    wbUndo();
+  }
+});
 
 /* ============ KANBAN ============ */
 function collectAllCards(){
@@ -2351,6 +2399,76 @@ function dayEventClick(e){
   if(e.type==='aula' || e.type==='atividade') openAulaView(e.materiaId, e.aulaId);
   else if(e.type==='prova') openMateriaModal(e.materiaId);
 }
+
+/* ============ INSTALAR COMO APP (PWA) — tudo embutido neste único arquivo ============ */
+const ICON_192_B64 = "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAMAAAADACAYAAABS3GwHAAAEhUlEQVR4nO3dv2tdZRzH8XMvgv9C6CC6BoSKBYeAFKRLM4h/Q6dSHJ1KkaZ2ytiqg42CXRxERUiWbkL+haxKp/wLHUIcJCUm9/c953nOuZ/Xa2zTew433/d5nntOaEZNBTvbW+c1jku/HZ+cjkofs8gBDTyrKBFEZwcw9LSpqxhafVFDTwltxjBu64UMP6W0OWtrl2TwqWnd1WCtFcDwU9u6M7hSPQafPlplNVh6BTD89NUqs7lUAIafvlt2RhcOwPAzFMvM6kIBGH6GZtGZnRuA4WeoFpndmQEYfoZu3gy39iQYhmjqfdOurv5ffvpuFy87GM/+elP7FCJNe0Yw8Q+7GP70wb9KCOVNiqDIFsjwX+c96YdrAbR99feNns57U9ak2R7P+wLYJFdnvNMtkCvcfN6jutwGJdrbAGx/SHF51q0AROs0APe65/Me1TVuGtsf8lzMfOdbIFe46bw39RX5DOAbfZ33pB/eKXWgi294+n1vg98vI/t/krkNSjQBEE0ARBMA0QRANAEQTQBEEwDRBEA0ARBNAEQTANEEQDQBEE0ARBMA0QRANAEQTQBEEwDRBEA0ARBNAEQTANEEQDQBEE0ARBMA0QRANAEQTQBEEwDRBEA0ARBNAEQTANGK/ZbIPrpzd7d5uPe09mlU9fLHF83Bd89rn0Y1VgCiCYBoAiCaAIgmAKJF3wV6dXTYvDo6nPk1WzduNL/8edTK8Q6+/7Z5efBDK6+1jPfe/6D5+dffix93CKwARBMA0QRANAEQTQBEEwDRBEA0ARBNAESLfhKc4vU/fze3b92sfRq9ZAUgmgCIJgCiCYBoPgQP1FePvm52P/9i4t999snHzdnZWeEzGiYrANEEQDQBEE0ARBMA0QRANAEQTQBE8yCsoHv3HzT37j+ofRpcYgUgmgCIJgCiCYBoAiCau0AFtfm/Q8/6cWgWZwUgmgCIJgCiCYBoAiCaAIgmAKIJgGgehA3U/pPHzf6Tx7VPY/CsAEQTANEEQDQBEE0ARBMA0QRANAEQTQBEEwDR/ChEiA9vftQ8e/HTxL/b/2avOfzjt8Jn1A9WAKIJgGgCIJoAiCYAogmAaAIgmgCIJgCiRT8JvnN3t3m497TY8fyOsP6xAhBNAEQTANEEQDQBEG20s711XvskoBYrANEEQDQBEE0ARBMA0QRANAEQTQBEEwDRBEA0ARBNAEQTANEEQDQBEE0ARBMA0QRANAEQTQBEEwDRBEA0ARBNAEQbH5+cjmqfBNRwfHI6sgIQTQBEEwDRxk3z316o9olASRczbwUgmgCI9jYA2yBSXJ51KwDRBEC0/wVgG8Smuzrj11YAEbCpJs22LRDRJgZgFWDTTJvpqSuACNgUs2bZFohoMwOwCjB082Z47gogAoZqkdldaAskAoZm0Zld+DOACBiKZWZ1qQ/BIqDvlp3Rpe8CiYC+WmU21xrmne2t83X+PbRhnYvyWs8BrAbUtu4MtjbAVgNKauvi29qTYKsBpbQ5a50NrRWBNnV1gS1y1RYDqyixq6iybREEk9TYRv8LrbH3J4ga8DAAAAAASUVORK5CYII=";
+const ICON_512_B64 = "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAgAAAAIACAYAAAD0eNT6AAANP0lEQVR4nO3dP69kdRnA8bnkJhTsC9jKaLuVhRa6BulMNCY2NjRASGhgoeMd2GBMDARfgLWJFT0hXAoqSMi2GDVm1VdAtRabi7PL/Td3zszvnPP9fHrI75zMnec7z5l792TDZO7fu/t49BkA1uzs4aOT0WdYCzdyR4Y8wDyJg924WVcw7AGWTRRczo3ZYuADrJsg+L/8jTD0AZrqMZC8eEMfgG3FGEhdsMEPwFVKIbD6CzX0AbiNtcfAai/O4AdgCmsNgdVdlMEPwCGsLQRWczEGPwDHsJYQWPxFGPwAjLD0EFjs4Q1+AOZgqSHw3OgD3IbhD8BcLHUmLapalnqTAWhY0jZgEQc1+AFYkiWEwOwfARj+ACzNEmbXrANgCTcQAC4y9xk2yxXF3G8aAOxijo8EZrcBMPwBWJs5zrZZBcAcbxAATGFuM24WK4m53RQAOKQ5PBIYvgEw/AGomcPsGxoAc7gBADDC6Bk4LABGXzgAjDZyFg4JAMMfAJ4YNROPHgCGPwA8bcRsPGoAGP4AcLFjz8ijBYDhDwBXO+asPEoAGP4AcDPHmpkHDwDDHwB2c4zZedAAMPwB4HYOPUMPFgCGPwDs55Cz9CABYPgDwDQONVOH/1sAAMDxTR4APv0DwLQOMVsnDQDDHwAOY+oZO1kAGP4AcFhTzlrfAQCAoEkCwKd/ADiOqWbuyVwOsgQPXnx+9BHgUh988s3oIwBHdPbw0V4zfK//uDD8DX2WSAxAwz4RcDrlQdbE4GfJzl+/QgC4zK2/A7DmT/+GP2vhtQzrts8stgHY4s2SNbINAC5yqw3AGj/9G/6sndc4rNNtZ/LOAWD4w3J5rcM63WY2+0NAABC0UwD49A/L5zUP67TrjE5vALwRUuW1D9w4ANb46R8A1mSXWZ3dAPgERJ2fAWi7UQD49A8Ay3DTmZ3dAABA2bUBsMZP/1af8ISfBVinm8xuGwAACLoyANb46R8ACq6b4TYAABAkAAAg6NIAsP4HgGW7apbbAABA0IUB4NM/AKzDZTM9uQH44JNvRh8BZsHPAnQlAwAA6r4TANb/ALAuF8327AbA6pM6PwPQlg0AACh7KgBq63+fgKjy2oeeZ2d8fgPgjZAar3lgsxEAAJAkADY+EdHhtQ6c+zYAas//n+WNkbXzGge2Z/3pyIPMzfkb5IMXnx98EpiOwQ9cxCOAC3jDZC28loHL2ABcwjaAJTP4gesIgGtsv5GKAebM0Ad2cbLZ+AIgAJScPXx04jsAABAkAAAgSAAAQJAAAIAgAQAAQQIAAIJO/AogAPTYAABAkAAAgCABAABBAgAAggQAAAQJAAAIEgAAECQAACBIAABAkAAAgCABAABBAgAAggQAAAQJAAAIEgAAECQAACBIAABAkAAAgCABAABBAgAAggQAAAQJAAAIEgAAECQAACBIAABAkAAAgCABAABBAgAAggQAAAQJAAAIEgAAECQAACBIAABAkAAAgCABAABBAgAAggQAAAQJAAAIEgAAECQAACBIAABAkAAAgCABAABBAgAAggQAAAQJAAAIEgAAECQAACBIAABAkAAAgCABAABBAgAAggQAAAQJAAAIEgAAECQAACBIAABAkAAAgCABAABBAgAAggQAAAQJAAAIEgAAECQAACBIAABAkAAAgCABAABBAgAAggQAAAQJAAAIEgAAECQAACBIAABAkAAAgCABAABBAgAAggQAAAQJAAAIEgAAECQAACBIAABAkAAAgCABAABBAgAAggQAAAQJAAAIEgAAECQAACBIAABAkAAAgKDT0QeAy7zx4J3Ny6+8NvoYsJOvvvxi89brr44+BlzLBgAAggQAAAQJAAAIEgAAECQAACBIAABAkAAAgCABAABBAgAAggQAAAQJAAAIEgAAECQAACBIAABAkAAAgKCT+/fuPh59CBjl9x/8afPjn/x09DFYka++/GLz1uuvjj4GXMsGAACCTkcfANjfu2+/ufn8s7PRx1i0733/B5s//+Wvo48BR2MDAABBAgAAggQAAAQJAAAIEgAAECQAACBIAABAkAAAgCABAABBAgAAggQAAAQJAAAIEgAAECQAACBIAABAkAAAgCABAABBAgAAggQAAAQJAAAIEgAAECQAACBIAABAkAAAgCABAABBAgAAggQAAASdjj4AwBz8/W9fb1760Q9HHwOOxgYAAIIEAAAECQAACBIAABAkAAAgSAAAQJAAAIAgAQAAQf4QEDArH3386eaFO3f2+n/865//2Lz8m19PdCJYJxsAAAgSAAAQJAAAIEgAAECQAACAIAEAAEECAACCBAAABAkAAAgSAAAQJAAAIEgAAECQAACAIAEAAEECAACCBAAABAkAAAgSAAAQJAAAIEgAAECQAACAIAEAAEECAACCBAAABJ2OPgCwv/fe/3D0EYCFsQEAgCABAABBAgAAggQAAAQJAAAIEgAAECQAACBIAABAkAAAgCABAABBAgAAggQAAAQJAAAIEgAAECQAACBIAABAkAAAgKDT0QcA9vfu229uPv/sbPQxJvHRx59uXrhzZ/QxYPVsAAAgSAAAQJAAAIAgAQAAQQIAAIIEAAAECQAACBIAABAkAAAgSAAAQJAAAIAgAQAAQQIAAIIEAAAECQAACBIAABAkAAAgSAAAQJAAAIAgAQAAQQIAAIIEAAAECQAACBIAABB0OvoAANt+9dLPRh8BEmwAACBIAABAkAAAgCABAABBAgAAggQAAAQJAAAIEgAAECQAACBIAABAkAAAgCABAABBAgAAggQAAAQJAAAIEgAAECQAACBIAABAkAAAgCABAABBAgAAggQAAAQJAAAIEgAAEHQ6+gAAc/O7P/xxc//nL+39//ntL3+x+e9//r3/geAAbAAAIEgAAECQAACAIAEAAEECAACCBAAABAkAAAgSAAAQJAAAIEgAAECQAACAIAEAAEECAACCBAAABAkAAAgSAAAQJAAAIEgAAECQAACAIAEAAEECAACCBAAABAkAAAgSAAAQJAAAIEgAAECQAACAoNPRBwD29977H44+ArAwNgAAEGQDwGy98eCdzcuvvDb6GACrZAMAAEECAACCBAAABAkAAAgSAAAQJAAAIEgAAECQAACAIAEAAEECAACCBAAABAkAAAgSAAAQJAAAIEgAAEDQyf17dx+PPgQAcFw2AAAQJAAAIEgAAECQAACAIAEAAEECAACCBAAABAkAAAgSAAAQJAAAIEgAAECQAACAIAEAAEECAACCBAAABAkAAAgSAAAQJAAAIEgAAECQAACAIAEAAEECAACCBAAABAkAAAgSAAAQJAAAIEgAAECQAACAIAEAAEECAACCBAAABAkAAAgSAAAQJAAAIEgAAECQAACAIAEAAEECAACCBAAABAkAAAgSAAAQJAAAIEgAAECQAACAIAEAAEECAACCBAAABAkAAAgSAAAQJAAAIEgAAECQAACAIAEAAEECAACCBAAABAkAAAgSAAAQJAAAIEgAAECQAACAoOfOHj46GX0IAOB4zh4+OrEBAIAgAQAAQQIAAIIEAAAECQAACBIAABD03Gbz5NcBRh8EADi885lvAwAAQQIAAIIEAAAECQAACPo2AHwREADWbXvW2wAAQJAAAIAgAQAAQU8FgO8BAMA6PTvjbQAAIEgAAEDQdwLAYwAAWJeLZrsNAAAECQAACLowADwGAIB1uGym2wAAQNClAWALAADLdtUstwEAgCABAABBVwaAxwAAsEzXzXAbAAAIujYAbAEAYFluMrttAAAg6EYBYAsAAMtw05ltAwAAQTcOAFsAAJi3XWa1DQAABO0UALYAADBPu85oGwAACNo5AGwBAGBebjObb7UBEAEAMA+3nckeAQBA0K0DwBYAAMbaZxbbAABA0F4BYAsAAGPsO4P33gCIAAA4rilm7ySPAEQAABzHVDPXdwAAIGiyALAFAIDDmnLWTroBEAEAcBhTz9jJHwGIAACY1iFmq+8AAEDQQQLAFgAApnGomXqwDYAIAID9HHKWHvQRgAgAgNs59Aw9+HcARAAA7OYYs/MoXwIUAQBwM8eamUf7LQARAABXO+asPOqvAYoAALjYsWfk0f8OgAgAgKeNmI1D/hCQCACAJ0bNxGF/CVAEAFA3chYO/VPAIgCAqtEzcPi/BTD6BgDAsc1h9g0/wLb79+4+Hn0GADiUOQz+c8M3ANvmdGMAYEpzm3GzCoDNZn43CAD2NcfZNrsDbfNIAIAlm+PgPze7DcC2Od84ALjK3GfYrANgs5n/DQSAZy1hds3+gNs8EgBgzpYw+M8t5qDbhAAAc7KkwX9u9o8ALrLEGw3AOi11Ji3y0NtsAwAYYamD/9yiD79NCABwDEsf/OdWcRHbhAAAh7CWwX9uVRezTQgAMIW1Df5zq7yobUIAgNtY6+A/t+qLe5YYAOAqax/62zIXuk0IALCtNPjP5S74WWIAoKk49LelL/5ZYgBg3epDf5sbcQVBALBsBv7l3JgdiQKAeTLsd+NmTUgcAByWIT+d/wFEXTHCpQormQAAAABJRU5ErkJggg==";
+const ICON_180_B64 = "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAALQAAAC0CAYAAAA9zQYyAAAEHklEQVR4nO3dP4sdVRzH4blLjK9AzWtIaRHBgN0W2SK1TZoQEAQF7SRlIKWNEmLQEEiZXhC7yCr4AvYlhH0LVkkh+bf3z87snDln7neep9xl7z0789nfnjtz2V11FV2/euVlzedjHo5PTle1nmvSJxIwm0wZePEHFjFDlI672IMJmTFKhT36QYRMSWPDPhjzxWKmtLFNXeinQcjUcJFpPXhCi5laLtLaoKDFTG1Dm+sdtJhpZUh7vYIWM631bfDcoMXMXPRpcWfQYmZuzmtya9BiZq52tXmpxgK++eLDGk8zOz89/6/1EhZn44QuOZ2XGnPXLft7n9q2RteCFnNZjsF0NrU66r0cuziRbzkW9bwXdKnp7ASuc0ymcbbZySY0tPAmaJfp2FfvtmtCE0XQRDnouvLbDTcU1jkm03rd8GQT2gl8y7GoZ9IthxPpGNQ2+R56ySd0yd97KyuX60jiKgdRBE0UQRNF0EQRNFEETRRBE0XQRBE0UQRNFEETRdBEETRRBE0UQRNF0EQRNFEETRRBE0XQRBE0UQRNFEETRdBEETRRBE0UQRNF0EQRNFEETRRBE0XQRBE0US61XkBNd+/d7w5vHLVeRlU/fPdt989fz1svoxoTmiiCJoqgiSJoogiaKP5P4Rl//v1v98Hly6Me4+njX7vfHvxcaEX9bFu3qxywxwRNFEETRdBEETRRBE0UQRNF0EQRNFEW9X7oZIefX2u9hFkwoYkiaKLYcszYjw9+6T699tnax588etg9efSwwYrmz4QmiqCJImiiCJoogiaKoIkiaKIImihurEzg1u073a3bd1ovY5FMaKIImiiCJoqgiSJoorjKMYFSf9tu29tH2c6EJoqgiSJoogiaKIImiqCJImiiCJoobqzM2Pdff9V6CXvHhCaKoIkiaKIImiiCJoqgiSJoogiaKG6shPjo40+6Z7//sfFzX9486k5fvKi8ojZMaKIImiiCJoqgiSJoogiaKIImiqCJImiirK5fvfKy9SJquXvvfnd446j1MqpzpxD2lKCJImiiCJoogibKoq5ykM+EJoqgiSJoogiaKIImiqCJImiiCJoogiaKoIkiaKIImiiCJoqgiSJoogiaKIImiqCJImiiCJoogiaKoIkiaKIcHJ+crlovAko4PjldmdBEETRRBE2Ug677f+/ReiEwxuuGTWiiCJoob4K27WBfvduuCU2U94I2pdk3Z5s1oYmyFrQpzb7Y1OrGCS1q5m5bo7YcRNkatCnNXO1qc+eEFjVzc16T5245RM1c9Gmx1x5a1LTWt8HeLwpFTStD2ht0lUPU1Da0ucGX7URNLRdpbVSc/vE9UxgzNEfdWDGtKW1sU8WCNK0Zo9RwLD5hhc0QpX/LT7plEDebTLlVrboHFvgy1Xyt9Qoxhemgi9A+/gAAAABJRU5ErkJggg==";
+const ICON_32_B64  = "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAACAAAAAgCAYAAABzenr0AAAA90lEQVR4nGNkQALWWhL/GegAjl57wQhjM9HbcnS7GNEFcu3YSTJs8qGfZDvk6LUXjIyUWE4NRzAhc8gxiBLLGRgYGBjpGffYABNhJaMOGHUAbQELsQoNjE0YJsycQ5Ta3JREhssXzlPXARfOnmFwMDFgmDhrLoO+kTEDAwMDQ0F6CsOFs2dQ1C1eu4FYI0lzALEgNjiAJPUDngao5oDW3gkMHr5+JOujKArQE+XhA/vo6wDkRNjaO4EsM6iWCKuLC8jSN3wS4aBxAKm5gaKiGFfRTEpuGG0RjTpg1AFMyB1FeoOj114wMsEYA2E5AwNSFNDTEch2AQA+qFGNvNwD+QAAAABJRU5ErkJggg==";
+
+document.getElementById('appleTouchIcon').href = ICON_180_B64;
+document.getElementById('faviconLink').href = ICON_32_B64;
+
+(function injectManifest(){
+  const basePath = location.pathname.replace(/[^/]*$/, '') || './';
+  const manifest = {
+    name: "Registro de Estudos",
+    short_name: "Estudos",
+    description: "Diário de estudos — matérias, aulas, sessões de estudo e geração de resumos.",
+    start_url: basePath,
+    scope: basePath,
+    display: "standalone",
+    orientation: "any",
+    background_color: "#EDE3C8",
+    theme_color: "#3B2A18",
+    icons: [
+      { src: ICON_192_B64, sizes:"192x192", type:"image/png", purpose:"any maskable" },
+      { src: ICON_512_B64, sizes:"512x512", type:"image/png", purpose:"any maskable" }
+    ]
+  };
+  const blob = new Blob([JSON.stringify(manifest)], { type:'application/manifest+json' });
+  const link = document.createElement('link');
+  link.rel = 'manifest';
+  link.href = URL.createObjectURL(blob);
+  document.head.appendChild(link);
+})();
+
+const INSTALL_DISMISS_KEY = 'registroEstudos_installDismissed';
+let deferredInstallPrompt = null;
+
+function isIOSDevice(){ return /iPad|iPhone|iPod/.test(navigator.userAgent) && !window.MSStream; }
+function isStandaloneApp(){ return window.matchMedia('(display-mode: standalone)').matches || window.navigator.standalone === true; }
+
+function showInstallBanner(kind){
+  if(isStandaloneApp() || localStorage.getItem(INSTALL_DISMISS_KEY)) return;
+  const el = document.getElementById('installBanner');
+  el.innerHTML = kind === 'ios'
+    ? `<span>📱 Para instalar: toque em <b>Compartilhar</b> e depois em <b>“Adicionar à Tela de Início”</b>.</span>
+       <div class="ib-actions"><button class="ib-close" onclick="dismissInstallBanner()">✕</button></div>`
+    : `<span>💻 Instale este app para abrir como um programa, sem o navegador.</span>
+       <div class="ib-actions">
+         <button class="ib-install" onclick="triggerInstall()">Instalar</button>
+         <button class="ib-close" onclick="dismissInstallBanner()">✕</button>
+       </div>`;
+  el.style.display = 'flex';
+}
+function dismissInstallBanner(){
+  document.getElementById('installBanner').style.display = 'none';
+  localStorage.setItem(INSTALL_DISMISS_KEY, '1');
+}
+async function triggerInstall(){
+  if(!deferredInstallPrompt) return;
+  deferredInstallPrompt.prompt();
+  await deferredInstallPrompt.userChoice;
+  deferredInstallPrompt = null;
+  document.getElementById('installBanner').style.display = 'none';
+}
+window.addEventListener('beforeinstallprompt', e => {
+  e.preventDefault();
+  deferredInstallPrompt = e;
+  showInstallBanner('generic');
+});
+if(isIOSDevice() && !isStandaloneApp()) showInstallBanner('ios');
 
 /* ============ INIT ============ */
 renderMaterias();
